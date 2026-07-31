@@ -21,7 +21,7 @@ const addNewBookmark = (bookmarks, bookmark) => {
   bookmarks.appendChild(newBookmarkElement);
 };
 
-const viewBookmarks = (currentBookmarks=[]) => {
+const viewBookmarks = (currentBookmarks = []) => {
   const bookmarksElement = document.getElementById("bookmarks");
   bookmarksElement.innerHTML = "";
 
@@ -41,28 +41,54 @@ const onPlay = async e => {
   const bookmarkTime = e.target.parentNode.parentNode.getAttribute("timestamp");
   const activeTab = await getActiveTabURL();
 
-  chrome.tabs.sendMessage(activeTab.id, {
-    type: "PLAY",
-    value: bookmarkTime,
-  });
+  if (activeTab && activeTab.id) {
+    chrome.tabs.sendMessage(activeTab.id, {
+      type: "PLAY",
+      value: bookmarkTime,
+    }).catch(err => {
+      console.warn("Could not send PLAY message to content script:", err.message);
+    });
+  }
 };
 
 const onDelete = async e => {
   const activeTab = await getActiveTabURL();
+  if (!activeTab || !activeTab.url || !activeTab.id) return;
+
+  const queryParameters = activeTab.url.split("?")[1];
+  const urlParameters = new URLSearchParams(queryParameters);
+  const currentVideo = urlParameters.get("v");
+
   const bookmarkTime = e.target.parentNode.parentNode.getAttribute("timestamp");
   const bookmarkElementToDelete = document.getElementById(
     "bookmark-" + bookmarkTime
   );
 
-  bookmarkElementToDelete.parentNode.removeChild(bookmarkElementToDelete);
+  if (bookmarkElementToDelete) {
+    bookmarkElementToDelete.parentNode.removeChild(bookmarkElementToDelete);
+  }
 
   chrome.tabs.sendMessage(activeTab.id, {
     type: "DELETE",
     value: bookmarkTime,
-  }, viewBookmarks);
+  }, (response) => {
+    if (chrome.runtime.lastError) {
+      console.warn("Could not communicate with content script to delete bookmark, falling back to direct storage update:", chrome.runtime.lastError.message);
+      // Fallback: delete from storage directly if content script is not reachable
+      chrome.storage.sync.get([currentVideo], (data) => {
+        let currentVideoBookmarks = data[currentVideo] ? JSON.parse(data[currentVideo]) : [];
+        currentVideoBookmarks = currentVideoBookmarks.filter((b) => b.time != bookmarkTime);
+        chrome.storage.sync.set({ [currentVideo]: JSON.stringify(currentVideoBookmarks) }, () => {
+          viewBookmarks(currentVideoBookmarks);
+        });
+      });
+      return;
+    }
+    viewBookmarks(response);
+  });
 };
 
-const setBookmarkAttributes =  (src, eventListener, controlParentElement) => {
+const setBookmarkAttributes = (src, eventListener, controlParentElement) => {
   const controlElement = document.createElement("img");
 
   controlElement.src = "assets/" + src + ".png";

@@ -3,6 +3,11 @@
   let currentVideo = "";
   let currentVideoBookmarks = [];
 
+  const getQueryParam = (name) => {
+    const urlParams = new URLSearchParams(window.location.search);
+    return urlParams.get(name);
+  };
+
   const fetchBookmarks = () => {
     return new Promise((resolve) => {
       chrome.storage.sync.get([currentVideo], (obj) => {
@@ -28,8 +33,6 @@
   const newVideoLoaded = async () => {
     const bookmarkBtnExists = document.getElementsByClassName("bookmark-btn")[0];
 
-    currentVideoBookmarks = await fetchBookmarks();
-
     if (!bookmarkBtnExists) {
       const bookmarkBtn = document.createElement("img");
 
@@ -40,8 +43,18 @@
       youtubeLeftControls = document.getElementsByClassName("ytp-left-controls")[0];
       youtubePlayer = document.getElementsByClassName('video-stream')[0];
 
-      youtubeLeftControls.appendChild(bookmarkBtn);
-      bookmarkBtn.addEventListener("click", addNewBookmarkEventHandler);
+      if (youtubeLeftControls && youtubePlayer) {
+        currentVideoBookmarks = await fetchBookmarks();
+        youtubeLeftControls.appendChild(bookmarkBtn);
+        bookmarkBtn.addEventListener("click", addNewBookmarkEventHandler);
+      } else {
+        // If player elements are not ready in the DOM yet, retry after a short delay
+        setTimeout(newVideoLoaded, 250);
+      }
+    } else {
+      // If the button already exists (due to SPA navigation), just update the bookmark list and players
+      youtubePlayer = document.getElementsByClassName('video-stream')[0];
+      currentVideoBookmarks = await fetchBookmarks();
     }
   };
 
@@ -52,16 +65,23 @@
       currentVideo = videoId;
       newVideoLoaded();
     } else if (type === "PLAY") {
-      youtubePlayer.currentTime = value;
-    } else if ( type === "DELETE") {
+      if (youtubePlayer) {
+        youtubePlayer.currentTime = value;
+      }
+    } else if (type === "DELETE") {
       currentVideoBookmarks = currentVideoBookmarks.filter((b) => b.time != value);
-      chrome.storage.sync.set({ [currentVideo]: JSON.stringify(currentVideoBookmarks) });
-
-      response(currentVideoBookmarks);
+      chrome.storage.sync.set({ [currentVideo]: JSON.stringify(currentVideoBookmarks) }, () => {
+        response(currentVideoBookmarks);
+      });
+      return true; // Keep the message channel open for asynchronous response
     }
   });
 
-  newVideoLoaded();
+  // Self-initialize on content script load (e.g. fresh page load or refresh)
+  currentVideo = getQueryParam("v") || "";
+  if (currentVideo) {
+    newVideoLoaded();
+  }
 })();
 
 const getTime = t => {
